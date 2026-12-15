@@ -1,0 +1,36 @@
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Dependencies and build output (if tooling is added later)
+node_modules/
+dist/
+build/
+.cache/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment files
+.env
+.env.*
+
+# Files exported from the app (user data, not source)
+*.shc-project.json
+*.shc-package.json
+*.bom.csv
+*.items.csv
+
+# Local scratch and backups
+*.bak
+*.tmp
+scratch/

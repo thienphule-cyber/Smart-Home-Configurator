@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Configuration – Smart Home Configurator</title>
+
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/editor.css">
+
+  <!-- Order matters: each file depends on the ones above it. -->
+  <script defer src="../js/utilities.js"></script>
+  <script defer src="../js/storage.js"></script>
+  <script defer src="../js/app.js"></script>
+  <script defer src="../js/navigation.js"></script>
+  <script defer src="../js/configuration.js"></script>
+</head>
+<body class="page-configuration">
+  <header class="app-header">
+    <a class="brand" href="../index.html">Smart Home Configurator</a>
+    <nav class="app-nav" aria-label="Main">
+      <a data-nav="index.html" href="../index.html">Dashboard</a>
+      <a data-nav="building.html" href="building.html">Building</a>
+      <a data-nav="configuration.html" href="configuration.html">Configuration</a>
+      <a data-nav="solutions.html" href="solutions.html">Solutions</a>
+      <a data-nav="projects.html" href="projects.html">Projects</a>
+    </nav>
+    <span id="save-status" class="save-status" role="status" aria-live="polite">Loading…</span>
+  </header>
+
+  <main class="config">
+    <div class="config-head">
+      <h1 class="page-title">Configuration</h1>
+      <div class="tabs" role="tablist" aria-label="Configuration sections">
+        <button class="tab" type="button" role="tab" id="tab-btn-appliances" data-tab="appliances" aria-controls="tab-appliances">Appliances</button>
+        <button class="tab" type="button" role="tab" id="tab-btn-circuits" data-tab="circuits" aria-controls="tab-circuits">Circuits</button>
+        <button class="tab" type="button" role="tab" id="tab-btn-devices" data-tab="devices" aria-controls="tab-devices">Devices</button>
+      </div>
+    </div>
+
+    <section id="tab-appliances" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-appliances"></section>
+    <section id="tab-circuits" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-circuits"></section>
+    <section id="tab-devices" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-devices"></section>
+
+    <datalist id="cable-types">
+      <option value="TPS"></option>
+      <option value="Conduit"></option>
+      <option value="Armoured"></option>
+      <option value="Flexible"></option>
+    </datalist>
+  </main>
+</body>
+</html>

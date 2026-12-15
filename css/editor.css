@@ -1,0 +1,180 @@
+/* editor.css – editor stage, toolbar, palette and SVG styling (floorplan, electrical, solutions). */
+
+/* ---------- Stage ---------- */
+.stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* Segmented groups */
+.toolbar .toolbar-group {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-1);
+}
+.toolbar .btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.toolbar .btn:hover { background: var(--surface-3); color: var(--ink); }
+.toolbar .btn.is-active { background: var(--accent-soft); color: var(--accent-text); }
+.toolbar .input { width: auto; height: 26px; padding: 0 6px; border-color: transparent; background: transparent; font-size: 12px; }
+.toolbar .hint { margin: 0; }
+
+/* ---------- Palette ---------- */
+.palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.palette-group { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.palette-title { margin-right: 6px; color: var(--ink-subtle); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+
+.palette-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s var(--ease), border-color 0.12s var(--ease), color 0.12s var(--ease);
+}
+.palette-btn:hover { background: var(--surface-2); border-color: var(--line); color: var(--ink); }
+.palette-btn.is-active { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+
+/* ---------- Canvas ---------- */
+.canvas-wrap { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--bg); }
+
+.stage-svg {
+  width: 100%;
+  height: 100%;
+  color: var(--ink-muted);      /* drives every currentColor stroke and fill inside */
+  touch-action: none;           /* pointer events handle drag; stop the page from scrolling */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.stage-svg text { font-family: var(--font); }
+
+.stage-svg[data-tool="place"],
+.stage-svg[data-tool="zone"],
+.stage-svg[data-tool="connect"] { cursor: crosshair; }
+.stage-svg[data-view="floorplan"][data-tool="select"] .node,
+.stage-svg[data-view="floorplan"][data-tool="select"] .fp-zone { cursor: grab; }
+.stage-svg .node, .stage-svg .conn { cursor: pointer; }
+
+/* ---------- Items (shared by all three views) ---------- */
+.node { color: var(--ink-muted); }
+.node-bg { stroke: var(--line-strong); stroke-width: 1; transition: stroke 0.12s var(--ease); }
+.node:hover { color: var(--ink); }
+.node:hover .node-bg { stroke: var(--accent); }
+.node.is-selected { color: var(--accent-text); }
+.node.is-selected .node-bg { stroke: var(--accent); }
+.sel-ring { stroke: var(--accent); }
+
+.node-label {
+  fill: var(--ink-muted);
+  font-weight: 500;
+  paint-order: stroke;          /* halo keeps labels readable on top of imported images */
+  stroke: var(--bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.node.is-selected .node-label { fill: var(--ink); }
+
+/* ---------- Floorplan ---------- */
+.fp-bg { stroke: var(--line-strong); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.fp-image { opacity: 0.92; }
+
+.fp-zone { color: var(--accent-text); }
+.fp-zone:hover polygon { fill-opacity: 0.1; }
+.fp-zone.is-selected polygon { fill-opacity: 0.14; }
+.fp-zone-label { fill: var(--ink-muted); font-weight: 500; pointer-events: none; }
+.fp-draft { color: var(--accent-text); fill: var(--accent-soft); }
+
+/* ---------- Electrical view ---------- */
+.wire { stroke-linecap: round; }
+.wire-l { color: var(--ink); }
+.wire-n { color: var(--ink-subtle); }
+.wire-pe { color: var(--success); }
+.circuit-label { fill: var(--ink-muted); font-family: var(--mono); font-weight: 500; }
+.link { color: var(--accent-text); }
+
+/* ---------- Solutions diagram ---------- */
+.conn-load { color: var(--accent-text); }
+.conn-signal { color: var(--ink); }
+.conn-comm { color: var(--ink-subtle); }
+.conn-line { transition: stroke-width 0.12s var(--ease); }
+.conn:hover .conn-line, .conn.is-selected .conn-line { stroke-width: 3; }
+
+/* Markers do not inherit the path colour from their referencing element; use the path's stroke where supported. */
+marker path { fill: var(--ink-muted); fill: context-stroke; }
+
+#legend svg { color: var(--ink-muted); }
+
+/* ---------- Collapsible side panels ---------- */
+.panel-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+}
+.panel-bar .panel-title { margin: 0; }
+.panel-toggle { font-size: 12px; }
+.panel-right .panel-bar + .tabs { top: 36px; }   /* keep the Solutions tabs below the bar */
+
+/* Collapsed: hide every editing section, show the summary list instead */
+.panel-summary { display: none; padding: 12px 16px; }
+.panel.is-collapsed > .panel-summary { display: block; }
+.panel.is-collapsed > :not(.panel-bar):not(.panel-summary) { display: none !important; }
+.panel-summary > div + div { margin-top: 12px; }
+.panel-summary .subsection-title { margin: 0 0 6px; }
+.sum-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.sum-name .hint { margin: 0; }
+.sum-name svg { flex: none; }
+
+/* Toolbar toggle above the editor */
+.stage-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.stage.is-collapsed > .toolbar,
+.stage.is-collapsed > .palette { display: none; }
+
+.node-badge { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+
+.page-solutions .canvas-wrap { cursor: grab; }
+.page-solutions .canvas-wrap.is-panning { cursor: grabbing; }
+.page-solutions .stage-svg .node,
+.page-solutions .stage-svg .conn { cursor: pointer; }

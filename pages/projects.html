@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Projects – Smart Home Configurator</title>
+
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/editor.css">
+
+  <!-- Order matters: each file depends on the ones above it. -->
+  <script defer src="../js/utilities.js"></script>
+  <script defer src="../js/storage.js"></script>
+  <script defer src="../js/app.js"></script>
+  <script defer src="../js/navigation.js"></script>
+  <script defer src="../js/projects.js"></script>
+</head>
+<body class="page-projects">
+  <header class="app-header">
+    <a class="brand" href="../index.html">Smart Home Configurator</a>
+    <nav class="app-nav" aria-label="Main">
+      <a data-nav="index.html" href="../index.html">Dashboard</a>
+      <a data-nav="building.html" href="building.html">Building</a>
+      <a data-nav="configuration.html" href="configuration.html">Configuration</a>
+      <a data-nav="solutions.html" href="solutions.html">Solutions</a>
+      <a data-nav="projects.html" href="projects.html">Projects</a>
+    </nav>
+    <span id="save-status" class="save-status" role="status" aria-live="polite">Loading…</span>
+  </header>
+
+  <main class="projects">
+    <div class="config-head">
+      <h1 class="page-title">Projects</h1>
+      <div class="toolbar-group" role="group" aria-label="Project actions">
+        <button id="btn-new-project" class="btn btn-primary" type="button">New project</button>
+        <button id="btn-import" class="btn" type="button">Import file</button>
+        <input id="import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+
+    <section class="config-section" aria-labelledby="h-current">
+      <h2 id="h-current" class="section-title">Current project</h2>
+      <div id="current"></div>
+    </section>
+
+    <section class="config-section" aria-labelledby="h-projects">
+      <h2 id="h-projects" class="section-title">All projects</h2>
+      <div id="project-list" class="card-list"></div>
+    </section>
+
+    <section class="config-section" aria-labelledby="h-packages">
+      <div class="section-head">
+        <h2 id="h-packages" class="section-title">Packages</h2>
+        <button id="btn-new-package" class="btn" type="button">Create package from current project</button>
+      </div>
+      <p class="hint">A package is a reusable template of a building, its circuits, types and solution. Use it to start new projects.</p>
+      <div id="package-list" class="card-list"></div>
+    </section>
+
+    <p class="hint">Data is stored in this browser only. Export projects regularly to keep a backup.</p>
+    <p id="storage-info" class="hint"></p>
+  </main>
+</body>
+</html>

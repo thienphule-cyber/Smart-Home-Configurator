@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Dashboard – Smart Home Configurator</title>
+
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/editor.css">
+
+  <!-- Dashboard-only tweaks. Everything else comes from the shared stylesheets. -->
+  <style>
+    .dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    a.nav-card { color: inherit; }
+    a.nav-card:hover { text-decoration: none; border-color: var(--accent); }
+    a.nav-card .card-title::after { content: "→"; margin-left: 6px; color: var(--ink-subtle); transition: transform 0.12s var(--ease), color 0.12s var(--ease); display: inline-block; }
+    a.nav-card:hover .card-title::after { color: var(--accent-text); transform: translateX(2px); }
+    .nav-card p { margin: 0; color: var(--ink-muted); }
+    .steps { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--ink-muted); }
+    .steps a { font-weight: 500; }
+    .project-name { font-size: 18px; letter-spacing: -0.015em; }
+  </style>
+
+  <!-- Order matters: each file depends on the ones above it. -->
+  <script defer src="js/utilities.js"></script>
+  <script defer src="js/storage.js"></script>
+  <script defer src="js/app.js"></script>
+  <script defer src="js/navigation.js"></script>
+</head>
+<body class="page-index">
+  <header class="app-header">
+    <a class="brand" href="index.html">Smart Home Configurator</a>
+    <nav class="app-nav" aria-label="Main">
+      <a data-nav="index.html" href="index.html">Dashboard</a>
+      <a data-nav="building.html" href="pages/building.html">Building</a>
+      <a data-nav="configuration.html" href="pages/configuration.html">Configuration</a>
+      <a data-nav="solutions.html" href="pages/solutions.html">Solutions</a>
+      <a data-nav="projects.html" href="pages/projects.html">Projects</a>
+    </nav>
+    <span id="save-status" class="save-status" role="status" aria-live="polite">Loading…</span>
+  </header>
+
+  <main>
+    <div class="config-head">
+      <h1 class="page-title">Dashboard</h1>
+      <div class="toolbar-group" role="group" aria-label="Quick actions">
+        <a class="btn btn-primary" href="pages/building.html">Open building</a>
+        <a class="btn" href="pages/projects.html">Manage projects</a>
+      </div>
+    </div>
+
+    <section class="config-section" aria-labelledby="h-current">
+      <h2 id="h-current" class="section-title" style="margin-bottom:12px">Current project</h2>
+      <div id="current"></div>
+    </section>
+
+    <section class="config-section" aria-labelledby="h-checks">
+      <h2 id="h-checks" class="section-title" style="margin-bottom:12px">Quick checks</h2>
+      <div id="checks"></div>
+    </section>
+
+    <section class="config-section" aria-labelledby="h-workspace">
+      <h2 id="h-workspace" class="section-title" style="margin-bottom:12px">Workspace</h2>
+      <div id="workspace" class="dash-grid"></div>
+    </section>
+
+    <section class="config-section" aria-labelledby="h-recent">
+      <div class="section-head">
+        <h2 id="h-recent" class="section-title">Recent projects</h2>
+        <a class="btn btn-sm" href="pages/projects.html">All projects</a>
+      </div>
+      <div id="recent"></div>
+    </section>
+
+    <p class="hint">Everything is stored in this browser only and works offline. Export your projects regularly to keep a backup.</p>
+  </main>
+
+  <script>
+    /* Dashboard logic. Runs after the deferred scripts, once the DOM is ready. */
+    document.addEventListener('DOMContentLoaded', function () {
+      'use strict';
+      var SHC = window.SHC, app = SHC.app, $ = SHC.$, h = SHC.h;
+
+      var fmtW = function (w) { return w >= 1000 ? (w / 1000).toFixed(2) + ' kW' : Math.round(w) + ' W'; };
+      var fmtDate = function (ts) { return Number.isFinite(ts) ? new Date(ts).toLocaleString() : '—'; };
+      var plural = function (n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); };
+
+      var loadOf = function (p, it) {
+        return Number.isFinite(it.loadW) ? it.loadW : SHC.getKindConfig(p, it.kind).loadW;
+      };
+
+      // Totals for the current (normalised) project.
+      function summarize(p) {
+        var s = {
+          floors: p.building.floors.length, zones: 0, appliances: 0, devices: 0, watts: 0, noCircuit: 0,
+          circuits: p.circuits.length, connections: p.solution.connections.length, automations: p.solution.automations.length
+        };
+        p.building.floors.forEach(function (f) {
+          s.zones += f.zones.length;
+          f.items.forEach(function (it) {
+            var cfg = SHC.getKindConfig(p, it.kind), meta = SHC.catalog[it.kind];
+            if (meta && meta.group === 'appliance') s.appliances++; else s.devices++;
+            s.watts += loadOf(p, it);
+            if (!it.circuit && (cfg.electrical.L || cfg.electrical.N)) s.noCircuit++;
+          });
+        });
+        return s;
+      }
+
+      // Names of circuits whose connected current exceeds the protection rating.
+      function overloaded(p) {
+        return p.circuits.filter(function (c) {
+          var prot = c.protection || {};
+          var rating = prot.type && prot.type !== 'None' ? prot.rating : 0;
+          if (!rating) return false;
+          var watts = 0;
+          p.building.floors.forEach(function (f) {
+            f.items.forEach(function (it) { if (it.circuit === c.name) watts += loadOf(p, it); });
+          });
+          return watts / (c.voltage > 0 ? c.voltage : 230) > rating;
+        }).map(function (c) { return c.name; });
+      }
+
+      // Light counts for any stored project (defensive: stored data may be older or partial).
+      function quickCounts(p) {
+        var floors = p.building && Array.isArray(p.building.floors) ? p.building.floors : [];
+        var items = floors.reduce(function (n, f) { return n + (Array.isArray(f.items) ? f.items.length : 0); }, 0);
+        return { floors: floors.length, items: items };
+      }
+
+      /* ---------- Current project ---------- */
+      function renderCurrent(p, s) {
+        var stat = function (t, v) { return h('div', {}, [h('dt', { text: t }), h('dd', { text: String(v) })]); };
+        var empty = s.appliances + s.devices === 0;
+
+        $('#current').replaceChildren(
+          h('div', { class: 'current-head' }, [
+            h('div', {}, [
+              h('h3', { class: 'project-name', text: p.name }),
+              h('p', { class: 'hint', text: p.description || 'No description.' }),
+              h('p', { class: 'hint', text: 'Building: ' + p.building.name + ' · Updated ' + fmtDate(p.updatedAt) })
+            ]),
+            h('a', { class: 'btn btn-sm', href: 'pages/projects.html', text: 'Edit details' })
+          ]),
+          h('dl', { class: 'totals' }, [
+            stat('Floors', s.floors), stat('Zones', s.zones), stat('Appliances', s.appliances), stat('Devices', s.devices),
+            stat('Circuits', s.circuits), stat('Connections', s.connections), stat('Automations', s.automations),
+            stat('Connected load', fmtW(s.watts))
+          ]),
+          empty ? h('div', { class: 'card' }, [
+            h('h3', { class: 'card-title', text: 'Get started' }),
+            h('ol', { class: 'steps' }, [
+              h('li', {}, [h('a', { href: 'pages/building.html', text: 'Building' }), h('span', { text: ': import a floorplan image, draw zones and place appliances and devices.' })]),
+              h('li', {}, [h('a', { href: 'pages/configuration.html', text: 'Configuration' }), h('span', { text: ': define circuits and assign items to them.' })]),
+              h('li', {}, [h('a', { href: 'pages/solutions.html', text: 'Solutions' }), h('span', { text: ': connect devices to appliances and add automations.' })]),
+              h('li', {}, [h('a', { href: 'pages/projects.html', text: 'Projects' }), h('span', { text: ': save it as a reusable package or export a backup.' })])
+            ])
+          ]) : null
+        );
+      }
+
+      /* ---------- Quick checks ---------- */
+      function renderChecks(p, s) {
+        var over = overloaded(p), notes = [];
+        if (over.length) notes.push({ level: 'error', msg: 'Circuit ' + over.join(', ') + ': connected load exceeds the protection rating.' });
+        if (s.noCircuit) notes.push({ level: 'warn', msg: plural(s.noCircuit, 'powered item') + ' not assigned to a circuit.' });
+
+        $('#checks').replaceChildren(
+          notes.length
+            ? h('ul', { class: 'issues' }, notes.map(function (n) {
+                return h('li', { class: 'issue issue-' + n.level }, [
+                  h('span', { class: 'badge ' + (n.level === 'error' ? 'is-error' : 'is-warn'), text: n.level === 'error' ? 'Error' : 'Warning' }),
+                  h('span', { text: n.msg })
+                ]);
+              }))
+            : h('p', { class: 'ok', text: 'No issues found by the basic checks.' }),
+          h('p', { class: 'hint', text: 'Open Solutions for the full validation. Load figures are indicative only (single-phase, unity power factor).' })
+        );
+      }
+
+      /* ---------- Workspace cards ---------- */
+      function renderWorkspace(s) {
+        var pages = [
+          { href: 'pages/building.html', title: 'Building', text: 'Floors, zones, floorplan import and the electrical view.', meta: plural(s.floors, 'floor') + ' · ' + plural(s.zones, 'zone') },
+          { href: 'pages/configuration.html', title: 'Configuration', text: 'Appliance and device types, items and circuits.', meta: plural(s.appliances + s.devices, 'item') + ' · ' + plural(s.circuits, 'circuit') },
+          { href: 'pages/solutions.html', title: 'Solutions', text: 'Connections, automations and validation checks.', meta: plural(s.connections, 'connection') + ' · ' + plural(s.automations, 'automation') },
+          { href: 'pages/projects.html', title: 'Projects', text: 'Create, import, export and package projects.', meta: 'Save, load and reuse' }
+        ];
+        $('#workspace').replaceChildren.apply($('#workspace'), pages.map(function (pg) {
+          return h('a', { class: 'card nav-card', href: pg.href }, [
+            h('div', { class: 'card-head' }, [h('h3', { class: 'card-title', text: pg.title })]),
+            h('p', { text: pg.text }),
+            h('p', { class: 'card-meta', text: pg.meta })
+          ]);
+        }));
+      }
+
+      /* ---------- Recent projects ---------- */
+      function openProject(id) {
+        app.saveNow().then(function (ok) {
+          if (!ok) return SHC.toast('Could not save the current project, so nothing was changed');
+          return SHC.storage.setMeta('currentProjectId', id).then(function () { location.href = 'pages/building.html'; })
+        }).catch(function () { SHC.toast('Could not open the project'); });
+      }
+
+      function renderRecent(list) {
+        var box = $('#recent');
+        var rows = list.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); }).slice(0, 5);
+        if (!rows.length) return box.replaceChildren(h('p', { class: 'empty', text: 'No projects yet.' }));
+
+        box.replaceChildren(h('div', { class: 'table-wrap' }, [h('table', { class: 'table' }, [
+          h('thead', {}, [h('tr', {}, ['Project', 'Floors', 'Items', 'Updated', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))]),
+          h('tbody', {}, rows.map(function (p) {
+            var cur = p.id === app.project.id, c = quickCounts(p);
+            return h('tr', { class: cur ? 'is-active' : null }, [
+              h('td', {}, [h('span', { text: p.name || 'Untitled project' }), cur ? h('span', { class: 'badge', text: 'Current', style: 'margin-left:8px' }) : null]),
+              h('td', { text: String(c.floors) }),
+              h('td', { text: String(c.items) }),
+              h('td', { text: fmtDate(p.updatedAt) }),
+              h('td', {}, [cur ? null : h('button', { class: 'btn btn-sm', type: 'button', text: 'Open', onclick: function () { openProject(p.id); } })])
+            ]);
+          }))
+        ])]));
+      }
+
+      /* ---------- Boot ---------- */
+      app.init().then(function () {
+        var p = app.project, s = summarize(p);
+        renderCurrent(p, s);
+        renderChecks(p, s);
+        renderWorkspace(s);
+
+        // The in-memory current project may be newer than the stored copy.
+        return SHC.storage.listProjects().then(function (stored) {
+          var others = stored.filter(function (x) { return x && x.id !== p.id; });
+          renderRecent(others.concat(p));
+        }).catch(function () { renderRecent([p]); });
+      }).catch(function (err) {
+        console.error(err);
+        SHC.toast('Something went wrong while loading the dashboard');
+      });
+    });
+  </script>
+</body>
+</html>
