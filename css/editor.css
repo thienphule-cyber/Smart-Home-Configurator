@@ -178,3 +178,6 @@ marker path { fill: var(--ink-muted); fill: context-stroke; }
 .page-solutions .canvas-wrap.is-panning { cursor: grabbing; }
 .page-solutions .stage-svg .node,
 .page-solutions .stage-svg .conn { cursor: pointer; }
+
+.stage-svg[data-view="electrical"] { cursor: grab; }
+.canvas-wrap.is-panning .stage-svg { cursor: grabbing; }

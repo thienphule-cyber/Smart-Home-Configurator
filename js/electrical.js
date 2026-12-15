@@ -127,15 +127,17 @@
       }
     });
 
-    // Control links (item.links = [targetId, ...]); written by solutions.js
-    floor.items.forEach(it => (it.links || []).forEach(tid => {
-      const a = pos[it.id], b = pos[tid];
-      if (!a || !b) return;
-      svg.append(s('path', {
-        class: 'link', fill: 'none', stroke: 'currentColor', 'stroke-dasharray': '4 4', 'stroke-opacity': 0.7,
-        d: `M${a.x} ${a.y - 20} Q${(a.x + b.x) / 2} ${Math.min(a.y, b.y) - 60} ${b.x} ${b.y - 20}`
-      }));
-    }));
+    // Control links as orthogonal lines: up to a lane above the row, across, then down.
+let li = 0;
+floor.items.forEach(it => (it.links || []).forEach(tid => {
+  const a = pos[it.id], b = pos[tid];
+  if (!a || !b) return;
+  const lane = Math.min(a.y, b.y) - 50 - (li++ % 4) * 6;   // spread parallel links
+  svg.append(s('path', {
+    class: 'link', fill: 'none', stroke: 'currentColor', 'stroke-dasharray': '4 4', 'stroke-opacity': 0.7,
+    'stroke-linejoin': 'round', d: `M${a.x} ${a.y - 20} V${lane} H${b.x} V${b.y - 20}`
+  }));
+}));
 
     // Items on top of wires, with their zone name underneath
     floor.items.forEach(it => {
@@ -156,17 +158,60 @@
     }));
   }
 
-  function mount(svg, app) {
-    svg.addEventListener('click', (e) => {
-      if (app.state.view !== 'electrical') return;
-      const hit = e.target.closest('[data-id]');
-      app.setState({ selection: hit ? { type: 'item', id: hit.dataset.id } : null });
-    });
-  }
+ function mount(svg, app) {
+  const wrap = svg.parentElement;   // .canvas-wrap is the scrolling container
+  const LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+
+  svg.addEventListener('click', (e) => {
+    if (app.state.view !== 'electrical') return;
+    const hit = e.target.closest('[data-id]');
+    app.setState({ selection: hit ? { type: 'item', id: hit.dataset.id } : null });
+  });
+
+  // Wheel zoom (Electrical view only), keeping the point under the cursor fixed.
+  wrap.addEventListener('wheel', (e) => {
+    if (app.state.view !== 'electrical') return;
+    e.preventDefault();
+    const i = LEVELS.indexOf(zoom);
+    const j = Math.min(LEVELS.length - 1, Math.max(0, (i < 0 ? 4 : i) + (e.deltaY < 0 ? 1 : -1)));
+    if (LEVELS[j] === zoom) return;
+    const r = wrap.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    const ratio = LEVELS[j] / zoom, sx = wrap.scrollLeft, sy = wrap.scrollTop;
+    zoom = LEVELS[j];
+    applyZoom(svg);
+    wrap.scrollLeft = (sx + px) * ratio - px;
+    wrap.scrollTop = (sy + py) * ratio - py;
+    if (SHC.electrical.onZoom) SHC.electrical.onZoom(zoom);   // keep the % list in sync
+  }, { passive: false });
+
+  // Drag to pan on empty space.
+  let pan = null, moved = false;
+  wrap.addEventListener('pointerdown', (e) => {
+    if (app.state.view !== 'electrical' || e.button !== 0 || e.target.closest('[data-id]')) return;
+    pan = { x: e.clientX, y: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop };
+    moved = false;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!pan) return;
+    const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    moved = true;
+    wrap.classList.add('is-panning');
+    wrap.scrollLeft = pan.sl - dx;
+    wrap.scrollTop = pan.st - dy;
+  });
+  window.addEventListener('pointerup', () => { pan = null; wrap.classList.remove('is-panning'); });
+
+  // A drag ends with a click: swallow it so the selection is not cleared.
+  svg.addEventListener('click', (e) => {
+    if (moved) { e.stopImmediatePropagation(); moved = false; }
+  }, true);
+}
 
   SHC.electrical = {
-    render, mount,
-    getZoom: () => zoom,
-    setZoom: (svg, z) => { zoom = z; applyZoom(svg); }
-  };
+  render, mount,
+  onZoom: null,
+  getZoom: () => zoom,
+  setZoom: (svg, z) => { zoom = z; applyZoom(svg); }
+};
 })();

@@ -298,6 +298,7 @@ fz.dataset.only = 'floorplan';
 $('.toolbar').append(fz);
     const zc = SHC.zoomControl(SHC.electrical.getZoom(), z => SHC.electrical.setZoom($('#stage-svg'), z));
     zc.dataset.only = 'electrical';
+    SHC.electrical.onZoom = z => { zc.querySelector('select').value = String(z); };
     $('.toolbar').append(zc);
     SHC.electrical.mount($('#stage-svg'), app);
     app.on('state', building.render);

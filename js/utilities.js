@@ -533,7 +533,7 @@ SHC.itemNode = (it, selected, x, y, rot, opts) => {
     const sel = SHC.h('select', { class: 'input', 'aria-label': 'Zoom', title: 'Zoom' },
       levels.map(z => SHC.h('option', { value: String(z), text: Math.round(z * 100) + '%' })));
     const set = (z) => { cur = z; sel.value = String(z); onChange(z); };
-    const step = (d) => set(levels[Math.min(levels.length - 1, Math.max(0, levels.indexOf(cur) + d))]);
+    const step = (d) => set(levels[Math.min(levels.length - 1, Math.max(0, levels.indexOf(Number(sel.value)) + d))]);
     sel.value = String(cur);
     sel.addEventListener('change', () => set(Number(sel.value)));
     return SHC.h('div', { class: 'toolbar-group', role: 'group', 'aria-label': 'Zoom' }, [
