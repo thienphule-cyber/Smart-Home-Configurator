@@ -61,7 +61,7 @@
     createProject(name = 'My Project') {
       return {
         id: SHC.uid('prj'), name, description: '', createdAt: Date.now(), updatedAt: Date.now(),
-        building: { name, floors: [app.createFloor('Ground floor')] },
+        building: { name, floors: [app.createFloor('Ground floor')], unitTypes: [] },
         circuits: [],      // owned by configuration.js
         customKinds: [],   // [{ id, group: 'appliance'|'device', label }]
         kindConfig: {},    // { [kind]: partial override of SHC.getKindConfig defaults }
@@ -99,6 +99,16 @@ if (typeof f.showLabels !== 'boolean') f.showLabels = true;
         }).filter(Boolean);
         f.items = Array.isArray(f.items) ? f.items.filter(isObj) : [];
       });
+      // Unit types: map an apartment type to a floor plan, with a quantity.
+      const fids = new Set(b.floors.map(f => f.id));
+      b.unitTypes = (Array.isArray(b.unitTypes) ? b.unitTypes : [])
+        .filter(u => isObj(u) && fids.has(u.floorId))
+        .map(u => ({
+          id: typeof u.id === 'string' && u.id ? u.id : SHC.uid('unt'),
+          name: typeof u.name === 'string' && u.name.trim() ? u.name : 'Unit type',
+          floorId: u.floorId,
+          qty: Number.isFinite(u.qty) && u.qty >= 1 ? Math.round(u.qty) : 1
+        }));
       p.circuits = Array.isArray(p.circuits) ? p.circuits.filter(isObj) : [];
       p.customKinds = Array.isArray(p.customKinds) ? p.customKinds.filter(isObj) : [];
       p.kindConfig = isObj(p.kindConfig) ? p.kindConfig : {};

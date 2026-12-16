@@ -214,6 +214,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .table tbody tr:hover { background: var(--surface-2); }
 .table tr.is-active { background: var(--accent-soft); }
 .table tr.is-over td { color: var(--danger); }
+.table tr.is-total td { font-weight: 600; background: var(--surface-2); }
 
 /* Inline editing: controls look like plain text until hovered or focused */
 .table td .input { min-width: 96px; height: 28px; padding: 0 8px; border-color: transparent; background: transparent; }
@@ -410,6 +411,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
   }
   #print-report h1 { margin: 0 0 4px; font-size: 20px; }
   #print-report h2 { margin: 16px 0 6px; font-size: 14px; break-after: avoid; }
+  #print-report h3 { margin: 12px 0 4px; font-size: 12px; break-after: avoid; }
+  #print-report .page-break { break-before: page; }
   #print-report .table-wrap { overflow: visible; border-radius: 0; }
   #print-report thead { display: table-header-group; }
   #print-report tr, #print-report .totals > div { break-inside: avoid; }

@@ -106,6 +106,12 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
 
+  // How many times a floor plan is built: sum of its unit types' quantities, or 1 if it has none.
+  const floorQty = (p, f) => {
+    const list = p.building.unitTypes.filter(u => u.floorId === f.id);
+    return list.length ? list.reduce((a, u) => a + u.qty, 0) : 1;
+  };
+
   // Bill of materials: items grouped by type + brand + code (per-item overrides included).
   function bomRows(p) {
     const map = new Map();
@@ -121,19 +127,20 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
 };
         map.set(key, r);
       }
-      r.qty++;
-      r.watts += itemWatts(p, it);
+      const m = floorQty(p, f);
+      r.qty += m;
+      r.watts += itemWatts(p, it) * m;
     }));
-    const key = (r) => [r.group, r.category, r.sub, r.type, r.brand, r.code].join('|');
+    const key = (r) => [r.provider || '~', r.type, r.brand, r.code, r.group, r.category, r.sub].join('|');
     return Array.from(map.values()).sort((a, b) => key(a).localeCompare(key(b), undefined, { numeric: true, sensitivity: 'base' }));
   }
 
   function exportBom() {
     const p = app.project, rows = bomRows(p);
     if (!rows.length) return SHC.toast('No items to export');
-    const head = ['Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Quantity', 'Total load (W)'];
-const lines = [head].concat(rows.map(r => [r.group, r.category, r.sub, r.type, r.brand, r.code, r.provider, r.qty, Math.round(r.watts)]))
-  .map(r => r.map(csvCell).join(','));
+    const head = ['Provider', 'Type', 'Brand', 'Code', 'Quantity', 'Group', 'Category', 'Subcategory', 'Total load (W)'];
+    const lines = [head].concat(rows.map(r => [r.provider, r.type, r.brand, r.code, r.qty, r.group, r.category, r.sub, Math.round(r.watts)]))
+      .map(r => r.map(csvCell).join(','));
     // UTF-8 BOM so Excel reads non-ASCII text correctly
     downloadBlob(`${safeName(p.name)}.bom.csv`, new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     SHC.toast('BOM exported');
@@ -145,13 +152,25 @@ const lines = [head].concat(rows.map(r => [r.group, r.category, r.sub, r.type, r
     p.building.floors.forEach(f => f.items.forEach(it => {
       const cfg = SHC.getItemConfig(p, it), z = f.zones.find(o => o.id === it.zoneId);
       rows.push([it.tag, it.label, groupOf(p, it.kind), cfg.category, cfg.sub, typeName(p, it.kind), cfg.brand, cfg.code, providerOf(cfg),
-  f.name, z ? z.name : '', it.circuit || '', Math.round(itemWatts(p, it))]);
+  f.name, z ? z.name : '', it.circuit || '', Math.round(itemWatts(p, it))], floorQty(p, f));
     }));
     if (!rows.length) return SHC.toast('No items to export');
-    const head = ['ID', 'Label', 'Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Floor', 'Zone', 'Circuit', 'Load (W)'];
+    const head = ['ID', 'Label', 'Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Floor', 'Zone', 'Circuit', 'Load (W)', 'Units of this plan'];
     const lines = [head].concat(rows).map(r => r.map(csvCell).join(','));
     downloadBlob(`${safeName(p.name)}.items.csv`, new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     SHC.toast('Items exported');
+  }
+
+    // "Unit types" table for the report. Empty when the project has none.
+  function unitNodes(p) {
+    const uts = p.building.unitTypes;
+    if (!uts.length) return [];
+    const rows = uts.map(u => {
+      const f = p.building.floors.find(x => x.id === u.floorId);
+      const w = f ? f.items.reduce((a, it) => a + itemWatts(p, it), 0) : 0;
+      return { cells: [u.name, f ? f.name : '—', u.qty, f ? f.items.length : 0, fmtW(w), fmtW(w * u.qty)] };
+    });
+    return [h('h2', { text: 'Unit types' }), table(['Unit type', 'Floor plan', 'Units', 'Items per unit', 'Load per unit', 'Total load'], rows)];
   }
 
   // Builds a hidden report, opens the print dialog (choose "Save as PDF"), then removes it.
@@ -168,6 +187,16 @@ const lines = [head].concat(rows.map(r => [r.group, r.category, r.sub, r.type, r
     const old = document.getElementById('print-report');
     if (old) old.remove();
 
+    // BoM grouped by provider, commercial columns first, technical columns after.
+    const byProv = new Map();
+    bom.forEach(r => { const k = r.provider || 'Other / not specified'; if (!byProv.has(k)) byProv.set(k, []); byProv.get(k).push(r); });
+    const bomNodes = [];
+    byProv.forEach((list, name) => {
+      const rows = list.map(r => ({ cells: [r.type, r.brand || '—', r.code || '—', r.qty, r.category, r.sub, r.group, fmtW(r.watts)] }));
+      rows.push({ cls: 'is-total', cells: ['Subtotal', '', '', list.reduce((a, r) => a + r.qty, 0), '', '', '', fmtW(list.reduce((a, r) => a + r.watts, 0))] });
+      bomNodes.push(h('h3', { text: name }), table(['Type', 'Brand', 'Code', 'Qty', 'Category', 'Subcategory', 'Group', 'Load'], rows));
+    });
+
     const box = h('div', { id: 'print-report' }, [
       h('h1', { text: p.name }),
       p.description ? h('p', { text: p.description }) : null,
@@ -177,21 +206,21 @@ const lines = [head].concat(rows.map(r => [r.group, r.category, r.sub, r.type, r
         stat('Circuits', st.circuits), stat('Connections', st.connections), stat('Automations', st.automations),
         stat('Connected load', fmtW(st.watts))
       ]),
-      h('h2', { text: 'Floors' }),
+      ...unitNodes(p),
+      h('h2', { text: 'Bill of materials by provider' }),
+      p.building.unitTypes.length ? h('p', { class: 'hint', text: 'Quantities and loads are multiplied by the number of units of each unit type.' }) : null,
+      ...(bomNodes.length ? bomNodes : [h('p', { text: 'No items.' })]),
+      h('h2', { class: 'page-break', text: 'Technical appendix' }),
+      h('h3', { text: 'Floors' }),
       table(['Floor', 'Zones', 'Appliances', 'Devices', 'Load'], st.perFloor.map(r => ({ cells: [r.name, r.zones, r.appliances, r.devices, fmtW(r.watts)] }))),
-      h('h2', { text: 'Circuits' }),
+      h('h3', { text: 'Circuits' }),
       circuits.length
         ? table(['Circuit', 'Items', 'Load', 'Current', 'Protection'], circuits.map(c => ({
             cls: c.rating && c.amps > c.rating ? 'is-over' : null,
             cells: [c.name, c.countText, fmtW(c.watts), c.amps.toFixed(1) + ' A', c.rating ? c.rating + ' A' : '—']
           })))
         : h('p', { text: 'No circuits defined.' }),
-      h('h2', { text: 'Bill of materials' }),
-      bom.length
-        ?table(['Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Qty', 'Load'],
-  bom.map(r => ({ cells: [r.group, r.category, r.sub, r.type, r.brand || '—', r.code || '—', r.provider || '—', r.qty, fmtW(r.watts)] })))
-        : h('p', { text: 'No items.' }),
-      h('h2', { text: 'Items' }),
+      h('h3', { text: 'Items' }),
       items.length ? table(['ID', 'Floor', 'Label', 'Type', 'Code', 'Provider', 'Zone', 'Circuit', 'Load'], items) : h('p', { text: 'No items.' }),
       h('p', { class: 'hint', text: 'Indicative only (single-phase, unity power factor). Cable ratings, diversity and compliance with AS/NZS 3000 must be verified by a licensed electrician.' })
     ]);
@@ -321,6 +350,14 @@ f.showLabels = f.showLabels !== false;
       });
       SHC.assignZones(f);
     });
+
+        const fids = new Set(floors.map(f => f.id));
+    p.building.unitTypes = (Array.isArray(p.building.unitTypes) ? p.building.unitTypes : [])
+      .filter(u => u && fids.has(u.floorId))
+      .map(u => ({
+        id: str(u.id, '') || SHC.uid('unt'), name: text(u.name, 'Unit type', 80), floorId: u.floorId,
+        qty: Math.min(9999, Math.max(1, Math.round(num(u.qty, 1))))
+      }));
 
     p.circuits = p.circuits.filter(c => typeof c.name === 'string' && c.name.trim()).map(c => {
       c.id = str(c.id, '') || SHC.uid('cir');
