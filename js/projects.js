@@ -106,10 +106,10 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
 
-  // How many times a floor plan is built: sum of its unit types' quantities, or 1 if it has none.
+  // How many times a floor plan is built: the number of units that use it, or 1 if no unit uses it.
   const floorQty = (p, f) => {
-    const list = p.building.unitTypes.filter(u => u.floorId === f.id);
-    return list.length ? list.reduce((a, u) => a + u.qty, 0) : 1;
+    const n = p.building.levels.reduce((a, l) => a + l.units.filter(u => u.floorId === f.id).length, 0);
+    return n || 1;
   };
 
   // Bill of materials: items grouped by type + brand + code (per-item overrides included).
@@ -151,26 +151,25 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     const p = app.project, rows = [];
     p.building.floors.forEach(f => f.items.forEach(it => {
       const cfg = SHC.getItemConfig(p, it), z = f.zones.find(o => o.id === it.zoneId);
-      rows.push([it.tag, it.label, groupOf(p, it.kind), cfg.category, cfg.sub, typeName(p, it.kind), cfg.brand, cfg.code, providerOf(cfg),
-  f.name, z ? z.name : '', it.circuit || '', Math.round(itemWatts(p, it))], floorQty(p, f));
+            rows.push([it.tag, it.label, groupOf(p, it.kind), cfg.category, cfg.sub, typeName(p, it.kind), cfg.brand, cfg.code, providerOf(cfg),
+        f.name, z ? z.name : '', it.circuit || '', Math.round(itemWatts(p, it)), floorQty(p, f)]);
     }));
     if (!rows.length) return SHC.toast('No items to export');
-    const head = ['ID', 'Label', 'Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Floor', 'Zone', 'Circuit', 'Load (W)', 'Units of this plan'];
+   const head = ['ID', 'Label', 'Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Floor', 'Zone', 'Circuit', 'Load (W)', 'Units using this plan'];
     const lines = [head].concat(rows).map(r => r.map(csvCell).join(','));
     downloadBlob(`${safeName(p.name)}.items.csv`, new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     SHC.toast('Items exported');
   }
 
-    // "Unit types" table for the report. Empty when the project has none.
-  function unitNodes(p) {
-    const uts = p.building.unitTypes;
-    if (!uts.length) return [];
-    const rows = uts.map(u => {
+    // "Levels and units" table for the report. Empty when there are no units.
+  function levelNodes(p) {
+    const rows = [];
+    p.building.levels.forEach(l => l.units.forEach(u => {
       const f = p.building.floors.find(x => x.id === u.floorId);
       const w = f ? f.items.reduce((a, it) => a + itemWatts(p, it), 0) : 0;
-      return { cells: [u.name, f ? f.name : '—', u.qty, f ? f.items.length : 0, fmtW(w), fmtW(w * u.qty)] };
-    });
-    return [h('h2', { text: 'Unit types' }), table(['Unit type', 'Floor plan', 'Units', 'Items per unit', 'Load per unit', 'Total load'], rows)];
+      rows.push({ cells: [l.name, u.name, f ? f.name : '—', f ? f.items.length : 0, fmtW(w)] });
+    }));
+    return rows.length ? [h('h2', { text: 'Levels and units' }), table(['Level', 'Unit', 'Floor plan', 'Items', 'Load'], rows)] : [];
   }
 
   // Builds a hidden report, opens the print dialog (choose "Save as PDF"), then removes it.
@@ -206,9 +205,9 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
         stat('Circuits', st.circuits), stat('Connections', st.connections), stat('Automations', st.automations),
         stat('Connected load', fmtW(st.watts))
       ]),
-      ...unitNodes(p),
+      ...levelNodes(p),
       h('h2', { text: 'Bill of materials by provider' }),
-      p.building.unitTypes.length ? h('p', { class: 'hint', text: 'Quantities and loads are multiplied by the number of units of each unit type.' }) : null,
+      p.building.levels.some(l => l.units.length) ? h('p', { class: 'hint', text: 'Quantities and loads are multiplied by the number of units that use each floor plan.' }) : null,
       ...(bomNodes.length ? bomNodes : [h('p', { text: 'No items.' })]),
       h('h2', { class: 'page-break', text: 'Technical appendix' }),
       h('h3', { text: 'Floors' }),
@@ -351,12 +350,14 @@ f.showLabels = f.showLabels !== false;
       SHC.assignZones(f);
     });
 
-        const fids = new Set(floors.map(f => f.id));
-    p.building.unitTypes = (Array.isArray(p.building.unitTypes) ? p.building.unitTypes : [])
-      .filter(u => u && fids.has(u.floorId))
-      .map(u => ({
-        id: str(u.id, '') || SHC.uid('unt'), name: text(u.name, 'Unit type', 80), floorId: u.floorId,
-        qty: Math.min(9999, Math.max(1, Math.round(num(u.qty, 1))))
+    const fids = new Set(floors.map(f => f.id));
+    p.building.levels = (Array.isArray(p.building.levels) ? p.building.levels : [])
+      .filter(l => l && typeof l === 'object')
+      .map(l => ({
+        id: str(l.id, '') || SHC.uid('lvl'), name: text(l.name, 'Level', 80),
+        units: (Array.isArray(l.units) ? l.units : []).slice(0, 500)
+          .filter(u => u && fids.has(u.floorId))
+          .map(u => ({ id: str(u.id, '') || SHC.uid('unt'), name: text(u.name, 'Unit', 80), floorId: u.floorId }))
       }));
 
     p.circuits = p.circuits.filter(c => typeof c.name === 'string' && c.name.trim()).map(c => {

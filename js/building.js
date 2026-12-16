@@ -32,35 +32,58 @@
     if (floors.length < 2) return SHC.toast('A building needs at least one floor');
     if (!window.confirm(`Delete "${f.name}" and everything on it?`)) return;
     app.project.building.floors = floors.filter(x => x.id !== f.id);
-    app.project.building.unitTypes = app.project.building.unitTypes.filter(u => u.floorId !== f.id);
+    app.project.building.levels.forEach(l => { l.units = l.units.filter(u => u.floorId !== f.id); });
     app.state.floorId = app.project.building.floors[0].id;
     app.state.selection = null;
     app.changed();
   }
 
-    /* ---------- Unit types ---------- */
-  function addUnitType() {
-    const b = app.project.building, f = app.floor();
-    const name = window.prompt('Unit type name', 'Type ' + (b.unitTypes.length + 1));
+  /* ---------- Levels & units ---------- */
+  const levels = () => app.project.building.levels;
+
+  function addLevel() {
+    const name = window.prompt('Level name', 'Level ' + (levels().length + 1));
     if (name === null || !name.trim()) return;
-    const q = window.prompt('Number of units of this type', '1');
-    if (q === null) return;
-    b.unitTypes.push({ id: SHC.uid('unt'), name: name.trim(), floorId: f.id, qty: Math.max(1, Math.round(Number(q)) || 1) });
+    levels().push({ id: SHC.uid('lvl'), name: name.trim(), units: [] });
     app.changed();
   }
-  function editUnitType(u) {
-    const name = window.prompt('Unit type name', u.name);
+  function renameLevel(l) {
+    const name = window.prompt('Rename level', l.name);
     if (name === null || !name.trim()) return;
-    const q = window.prompt('Number of units of this type', String(u.qty));
+    l.name = name.trim();
+    app.changed();
+  }
+  function deleteLevel(l) {
+    if (!window.confirm(`Delete "${l.name}" and its ${l.units.length} unit(s)? The floor plans are kept.`)) return;
+    app.project.building.levels = levels().filter(x => x.id !== l.id);
+    app.changed();
+  }
+  // Adds one or more units to a level. They all use the floor plan that is selected now.
+  function addUnits(l) {
+    const f = app.floor();
+    const name = window.prompt(`Unit name (floor plan: ${f.name})`, 'Unit');
+    if (name === null || !name.trim()) return;
+    const q = window.prompt('How many identical units?', '1');
     if (q === null) return;
+    const n = Math.min(500, Math.max(1, Math.round(Number(q)) || 1));
+    for (let i = 1; i <= n; i++) {
+      l.units.push({ id: SHC.uid('unt'), name: n > 1 ? `${name.trim()} ${i}` : name.trim(), floorId: f.id });
+    }
+    app.changed();
+  }
+  function renameUnit(u) {
+    const name = window.prompt('Rename unit', u.name);
+    if (name === null || !name.trim()) return;
     u.name = name.trim();
-    u.qty = Math.max(1, Math.round(Number(q)) || 1);
     app.changed();
   }
-  function deleteUnitType(u) {
-    if (!window.confirm(`Delete unit type "${u.name}"? The floor plan itself is kept.`)) return;
-    const b = app.project.building;
-    b.unitTypes = b.unitTypes.filter(x => x.id !== u.id);
+  function deleteUnit(l, u) {
+    l.units = l.units.filter(x => x.id !== u.id);
+    app.changed();
+  }
+  // Point a unit at the floor plan that is selected now.
+  function useSelectedPlan(u) {
+    u.floorId = app.floor().id;
     app.changed();
   }
 
@@ -157,17 +180,31 @@
       h('button', { class: 'list-main', type: 'button', text: z.name, onclick: () => app.setState({ selection: { type: 'zone', id: z.id } }) }),
       h('span', { class: 'badge', text: z.type })
     ])));
-    const ul = $('#unit-list'); ul.replaceChildren();
-    if (!b.unitTypes.length) ul.append(h('li', { class: 'empty', text: 'No unit types yet' }));
-    b.unitTypes.forEach(u => {
-      const fl = b.floors.find(x => x.id === u.floorId);
-      ul.append(h('li', { class: 'list-row' }, [
-        h('button', {
-          class: 'list-main', type: 'button', text: `${u.name} × ${u.qty} (${fl ? fl.name : '?'})`,
-          onclick: () => app.setState({ floorId: u.floorId, selection: null })
-        }),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Edit unit type', title: 'Edit', text: '✎', onclick: () => editUnitType(u) }),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete unit type', title: 'Delete', text: '✕', onclick: () => deleteUnitType(u) })
+    const lv = $('#level-list'); lv.replaceChildren();
+    if (!b.levels.length) lv.append(h('p', { class: 'empty', text: 'No levels yet' }));
+    b.levels.forEach(l => {
+      const rows = l.units.map(u => {
+        const pl = b.floors.find(x => x.id === u.floorId);
+        return h('li', { class: 'list-row' + (pl && pl.id === cur.id ? ' is-active' : '') }, [
+          h('button', {
+            class: 'list-main', type: 'button', text: `${u.name} · ${pl ? pl.name : '?'}`,
+            onclick: () => app.setState({ floorId: u.floorId, selection: null })
+          }),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Use selected floor plan', title: 'Use selected floor plan', text: '⇄', onclick: () => useSelectedPlan(u) }),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rename unit', title: 'Rename', text: '✎', onclick: () => renameUnit(u) }),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete unit', title: 'Delete', text: '✕', onclick: () => deleteUnit(l, u) })
+        ]);
+      });
+      lv.append(h('div', { style: 'margin-bottom:14px' }, [
+        h('div', { class: 'panel-head', style: 'margin-bottom:6px' }, [
+          h('h3', { class: 'subsection-title', style: 'margin:0', text: `${l.name} (${l.units.length})` }),
+          h('div', { class: 'toolbar-group' }, [
+            h('button', { class: 'btn btn-sm', type: 'button', text: 'Add unit', onclick: () => addUnits(l) }),
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rename level', title: 'Rename level', text: '✎', onclick: () => renameLevel(l) }),
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete level', title: 'Delete level', text: '✕', onclick: () => deleteLevel(l) })
+          ])
+        ]),
+        rows.length ? h('ul', { class: 'list' }, rows) : h('p', { class: 'empty', text: 'No units yet' })
       ]));
     });
   }
@@ -306,7 +343,7 @@
     $$('[data-tool]').forEach(b => b.addEventListener('click', () => app.setState({ tool: b.dataset.tool, placeKind: null })));
 
     $('#btn-add-floor').addEventListener('click', addFloor);
-    $('#btn-add-unit').addEventListener('click', addUnitType);
+    $('#btn-add-level').addEventListener('click', addLevel);
     $('#btn-rotate').addEventListener('click', rotateSelected);
     $('#btn-delete').addEventListener('click', deleteSelected);
     const dup = $('#btn-duplicate');

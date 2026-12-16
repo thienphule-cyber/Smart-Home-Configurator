@@ -61,7 +61,7 @@
     createProject(name = 'My Project') {
       return {
         id: SHC.uid('prj'), name, description: '', createdAt: Date.now(), updatedAt: Date.now(),
-        building: { name, floors: [app.createFloor('Ground floor')], unitTypes: [] },
+        building: { name, floors: [app.createFloor('Ground floor')], levels: [] },
         circuits: [],      // owned by configuration.js
         customKinds: [],   // [{ id, group: 'appliance'|'device', label }]
         kindConfig: {},    // { [kind]: partial override of SHC.getKindConfig defaults }
@@ -99,16 +99,28 @@ if (typeof f.showLabels !== 'boolean') f.showLabels = true;
         }).filter(Boolean);
         f.items = Array.isArray(f.items) ? f.items.filter(isObj) : [];
       });
-      // Unit types: map an apartment type to a floor plan, with a quantity.
+      // Levels and units: each unit uses one floor plan (a "floor" above).
       const fids = new Set(b.floors.map(f => f.id));
-      b.unitTypes = (Array.isArray(b.unitTypes) ? b.unitTypes : [])
-        .filter(u => isObj(u) && fids.has(u.floorId))
-        .map(u => ({
+      // Migrate the earlier "unitTypes" ({ name, floorId, qty }) into one level of units.
+      if (!Array.isArray(b.levels) && Array.isArray(b.unitTypes) && b.unitTypes.length) {
+        const units = [];
+        b.unitTypes.filter(isObj).forEach(u => {
+          const n = Math.min(500, Math.max(1, Math.round(Number(u.qty)) || 1));
+          const base = typeof u.name === 'string' && u.name.trim() ? u.name : 'Unit';
+          for (let i = 1; i <= n; i++) units.push({ name: n > 1 ? base + ' ' + i : base, floorId: u.floorId });
+        });
+        b.levels = [{ name: 'Level 1', units }];
+      }
+      delete b.unitTypes;
+      b.levels = (Array.isArray(b.levels) ? b.levels : []).filter(isObj).map(l => ({
+        id: typeof l.id === 'string' && l.id ? l.id : SHC.uid('lvl'),
+        name: typeof l.name === 'string' && l.name.trim() ? l.name : 'Level',
+        units: (Array.isArray(l.units) ? l.units : []).filter(u => isObj(u) && fids.has(u.floorId)).map(u => ({
           id: typeof u.id === 'string' && u.id ? u.id : SHC.uid('unt'),
-          name: typeof u.name === 'string' && u.name.trim() ? u.name : 'Unit type',
-          floorId: u.floorId,
-          qty: Number.isFinite(u.qty) && u.qty >= 1 ? Math.round(u.qty) : 1
-        }));
+          name: typeof u.name === 'string' && u.name.trim() ? u.name : 'Unit',
+          floorId: u.floorId
+        }))
+      }));
       p.circuits = Array.isArray(p.circuits) ? p.circuits.filter(isObj) : [];
       p.customKinds = Array.isArray(p.customKinds) ? p.customKinds.filter(isObj) : [];
       p.kindConfig = isObj(p.kindConfig) ? p.kindConfig : {};
