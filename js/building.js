@@ -58,7 +58,11 @@
     app.project.building.levels = levels().filter(x => x.id !== l.id);
     app.changed();
   }
-  // Adds one or more units to a level. They all use the floor plan that is selected now.
+    const allUnits = () => levels().flatMap(l => l.units);
+  // Unit names become the prefix of exported item IDs, so they must be unique.
+  const unitNameTaken = (name, except) => allUnits().some(u => u !== except && u.name.toLowerCase() === name.toLowerCase());
+
+  // Adds one or more units to a level. They all share the floor plan that is selected now.
   function addUnits(l) {
     const f = app.floor();
     const name = window.prompt(`Unit name (floor plan: ${f.name})`, 'Unit');
@@ -66,14 +70,15 @@
     const q = window.prompt('How many identical units?', '1');
     if (q === null) return;
     const n = Math.min(500, Math.max(1, Math.round(Number(q)) || 1));
-    for (let i = 1; i <= n; i++) {
-      l.units.push({ id: SHC.uid('unt'), name: n > 1 ? `${name.trim()} ${i}` : name.trim(), floorId: f.id });
-    }
+    const names = Array.from({ length: n }, (_, i) => (n > 1 ? `${name.trim()} ${i + 1}` : name.trim()));
+    if (names.some(x => unitNameTaken(x))) return SHC.toast('A unit with that name already exists. Use a different name.');
+    names.forEach(nm => l.units.push({ id: SHC.uid('unt'), name: nm, floorId: f.id }));
     app.changed();
   }
   function renameUnit(u) {
     const name = window.prompt('Rename unit', u.name);
     if (name === null || !name.trim()) return;
+    if (unitNameTaken(name.trim(), u)) return SHC.toast('A unit with that name already exists');
     u.name = name.trim();
     app.changed();
   }
@@ -84,6 +89,46 @@
   // Point a unit at the floor plan that is selected now.
   function useSelectedPlan(u) {
     u.floorId = app.floor().id;
+    app.changed();
+  }
+
+  // Deep copy of a floor plan with new ids and new item IDs. Connections inside the plan are copied too.
+  // Automations are not copied.
+  function cloneFloor(f) {
+    const b = app.project.building, S = app.project.solution;
+    const copy = JSON.parse(JSON.stringify(f));
+    copy.id = SHC.uid('flr');
+    copy.name = f.name + ' (copy)';
+    const zmap = {}, imap = {};
+    copy.zones.forEach(z => { const old = z.id; z.id = SHC.uid('zon'); zmap[old] = z.id; });
+    copy.items.forEach(it => { const old = it.id; it.id = SHC.uid('itm'); imap[old] = it.id; it.tag = ''; });
+    copy.items.forEach(it => {
+      it.zoneId = it.zoneId ? (zmap[it.zoneId] || null) : null;
+      if (Array.isArray(it.links)) it.links = it.links.map(id => imap[id]).filter(Boolean);
+    });
+    b.floors.push(copy);
+    copy.items.forEach(it => { it.tag = SHC.nextTag(app.project, it.kind); });
+    S.connections.filter(c => imap[c.from] && imap[c.to]).forEach(c => {
+      S.connections.push(Object.assign({}, c, { id: SHC.uid('con'), from: imap[c.from], to: imap[c.to] }));
+    });
+    return copy;
+  }
+  function duplicateFloor(f) {
+    const copy = cloneFloor(f);
+    app.state.floorId = copy.id;
+    app.state.selection = null;
+    app.changed();
+  }
+  // New unit in the same level, with its own copy of the floor plan.
+  function duplicateUnit(l, u) {
+    const f = app.project.building.floors.find(x => x.id === u.floorId);
+    if (!f) return;
+    const name = window.prompt('Name of the new unit (it gets its own copy of the floor plan)', u.name + ' (copy)');
+    if (name === null || !name.trim()) return;
+    if (unitNameTaken(name.trim())) return SHC.toast('A unit with that name already exists');
+    const copy = cloneFloor(f);
+    copy.name = name.trim();
+    l.units.splice(l.units.indexOf(u) + 1, 0, { id: SHC.uid('unt'), name: name.trim(), floorId: copy.id });
     app.changed();
   }
 
@@ -171,6 +216,7 @@
       h('button', { class: 'list-main', type: 'button', text: f.name, onclick: () => app.setState({ floorId: f.id, selection: null }) }),
       h('span', { class: 'badge', text: String(f.items.length) }),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rename floor', title: 'Rename', text: '✎', onclick: () => renameFloor(f) }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Duplicate floor', title: 'Duplicate floor plan', text: '⧉', onclick: () => duplicateFloor(f) }),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete floor', title: 'Delete', text: '✕', onclick: () => deleteFloor(f) })
     ])));
 
@@ -192,6 +238,7 @@
           }),
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Use selected floor plan', title: 'Use selected floor plan', text: '⇄', onclick: () => useSelectedPlan(u) }),
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rename unit', title: 'Rename', text: '✎', onclick: () => renameUnit(u) }),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Copy unit with its own floor plan', title: 'Copy unit (own floor plan)', text: '⧉', onclick: () => duplicateUnit(l, u) }),
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete unit', title: 'Delete', text: '✕', onclick: () => deleteUnit(l, u) })
         ]);
       });

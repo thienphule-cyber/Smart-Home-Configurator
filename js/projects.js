@@ -112,6 +112,15 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     return n || 1;
   };
 
+    // Every place a floor plan is built: one entry per unit that uses it (one empty entry when no unit uses it).
+  const placements = (p, f) => {
+    const list = [];
+    p.building.levels.forEach(l => l.units.forEach(u => { if (u.floorId === f.id) list.push({ level: l.name, unit: u.name }); }));
+    return list.length ? list : [{ level: '', unit: '' }];
+  };
+  // Item ID that is unique across units, e.g. "Studio 1-LDM-001".
+  const fullId = (pl, tag) => (pl.unit ? pl.unit + '-' + tag : tag);
+
   // Bill of materials: items grouped by type + brand + code (per-item overrides included).
   function bomRows(p) {
     const map = new Map();
@@ -146,16 +155,18 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     SHC.toast('BOM exported');
   }
 
-  // One CSV row per item, identified by its ID.
+  // One CSV row per item per unit, identified by a unit-specific ID.
   function exportItems() {
     const p = app.project, rows = [];
     p.building.floors.forEach(f => f.items.forEach(it => {
       const cfg = SHC.getItemConfig(p, it), z = f.zones.find(o => o.id === it.zoneId);
-            rows.push([it.tag, it.label, groupOf(p, it.kind), cfg.category, cfg.sub, typeName(p, it.kind), cfg.brand, cfg.code, providerOf(cfg),
-        f.name, z ? z.name : '', it.circuit || '', Math.round(itemWatts(p, it)), floorQty(p, f)]);
+      placements(p, f).forEach(pl => rows.push([
+        fullId(pl, it.tag), it.label, groupOf(p, it.kind), cfg.category, cfg.sub, typeName(p, it.kind), cfg.brand, cfg.code, providerOf(cfg),
+        pl.level, pl.unit, f.name, z ? z.name : '', it.circuit || '', Math.round(itemWatts(p, it))
+      ]));
     }));
     if (!rows.length) return SHC.toast('No items to export');
-   const head = ['ID', 'Label', 'Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Floor', 'Zone', 'Circuit', 'Load (W)', 'Units using this plan'];
+    const head = ['ID', 'Label', 'Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Level', 'Unit', 'Floor plan', 'Zone', 'Circuit', 'Load (W)'];
     const lines = [head].concat(rows).map(r => r.map(csvCell).join(','));
     downloadBlob(`${safeName(p.name)}.items.csv`, new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     SHC.toast('Items exported');
@@ -180,7 +191,10 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     p.building.floors.forEach(f => f.items.forEach(it => {
       const z = f.zones.find(o => o.id === it.zoneId);
       const cfg = SHC.getItemConfig(p, it);
-      items.push({ cells: [it.tag || '—', f.name, it.label, typeName(p, it.kind), cfg.code || '—', providerOf(cfg) || '—', z ? z.name : '—', it.circuit || '—', fmtW(itemWatts(p, it))] });
+      placements(p, f).forEach(pl => items.push({ cells: [
+        fullId(pl, it.tag) || '—', pl.level || '—', pl.unit || '—', f.name, it.label, typeName(p, it.kind),
+        cfg.code || '—', providerOf(cfg) || '—', z ? z.name : '—', it.circuit || '—', fmtW(itemWatts(p, it))
+      ] }));
     }));
 
     const old = document.getElementById('print-report');
@@ -220,7 +234,7 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
           })))
         : h('p', { text: 'No circuits defined.' }),
       h('h3', { text: 'Items' }),
-      items.length ? table(['ID', 'Floor', 'Label', 'Type', 'Code', 'Provider', 'Zone', 'Circuit', 'Load'], items) : h('p', { text: 'No items.' }),
+      items.length ? table(['ID', 'Level', 'Unit', 'Floor plan', 'Label', 'Type', 'Code', 'Provider', 'Zone', 'Circuit', 'Load'], items) : h('p', { text: 'No items.' }),
       h('p', { class: 'hint', text: 'Indicative only (single-phase, unity power factor). Cable ratings, diversity and compliance with AS/NZS 3000 must be verified by a licensed electrician.' })
     ]);
 
