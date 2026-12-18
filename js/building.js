@@ -13,9 +13,9 @@
   /* ---------- Floors ---------- */
   function addFloor() {
     const floors = app.project.building.floors;
-    const name = window.prompt('Floor name', 'Floor ' + (floors.length + 1));
+    const name = window.prompt('Floor name', 'Floorplan ' + (floors.length + 1));
     if (name === null) return;
-    const f = app.createFloor(name.trim() || 'Floor ' + (floors.length + 1));
+    const f = app.createFloor(name.trim() || 'Floorplan ' + (floors.length + 1));
     floors.push(f);
     app.state.floorId = f.id;
     app.state.selection = null;
@@ -35,6 +35,14 @@
     app.project.building.levels.forEach(l => { l.units = l.units.filter(u => u.floorId !== f.id); });
     app.state.floorId = app.project.building.floors[0].id;
     app.state.selection = null;
+    app.changed();
+  }
+
+    /* ---------- Zones ---------- */
+  function renameZone(z) {
+    const name = window.prompt('Rename zone', z.name);
+    if (name === null || !name.trim()) return;
+    z.name = name.trim();
     app.changed();
   }
 
@@ -214,7 +222,7 @@
     const fl = $('#floor-list'); fl.replaceChildren();
     b.floors.forEach(f => fl.append(h('li', { class: 'list-row' + (f.id === cur.id ? ' is-active' : '') }, [
       h('button', { class: 'list-main', type: 'button', text: f.name, onclick: () => app.setState({ floorId: f.id, selection: null }) }),
-      h('span', { class: 'badge', text: String(f.items.length) }),
+      h('span', { class: 'badge', title: 'Items × units using this floor plan', text: SHC.fmtMul(f.items.length, SHC.floorQty(app.project, f)) }),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rename floor', title: 'Rename', text: '✎', onclick: () => renameFloor(f) }),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Duplicate floor', title: 'Duplicate floor plan', text: '⧉', onclick: () => duplicateFloor(f) }),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete floor', title: 'Delete', text: '✕', onclick: () => deleteFloor(f) })
@@ -224,7 +232,8 @@
     if (!cur.zones.length) zl.append(h('li', { class: 'empty', text: 'No zones yet' }));
     cur.zones.forEach(z => zl.append(h('li', { class: 'list-row' + (sel && sel.id === z.id ? ' is-active' : '') }, [
       h('button', { class: 'list-main', type: 'button', text: z.name, onclick: () => app.setState({ selection: { type: 'zone', id: z.id } }) }),
-      h('span', { class: 'badge', text: z.type })
+      h('span', { class: 'badge', text: z.type }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rename zone', title: 'Rename', text: '✎', onclick: () => renameZone(z) })
     ])));
     const lv = $('#level-list'); lv.replaceChildren();
     if (!b.levels.length) lv.append(h('p', { class: 'empty', text: 'No levels yet' }));
@@ -257,7 +266,7 @@
   }
 
   function renderSummary() {
-    const f = app.floor();
+    const f = app.floor(), m = SHC.floorQty(app.project, f);
     [['appliance', '#summary-appliances'], ['device', '#summary-devices']].forEach(([group, sel]) => {
       const ul = $(sel); ul.replaceChildren();
       const counts = {};
@@ -265,7 +274,7 @@
       const kinds = Object.keys(counts);
       if (!kinds.length) return ul.append(h('li', { class: 'empty', text: 'None yet' }));
       kinds.forEach(k => ul.append(h('li', { class: 'summary-row' }, [
-        h('span', { text: SHC.catalog[k].label }), h('strong', { text: String(counts[k]) })
+        h('span', { text: SHC.catalog[k].label }), h('strong', { text: SHC.fmtMul(counts[k], m) })
       ])));
     });
   }

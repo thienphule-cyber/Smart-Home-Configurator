@@ -533,7 +533,11 @@ function renderInstances(group) {
     const watts = items.reduce((a, x) => a + loadOf(x.item), 0);
     const amps = c.voltage > 0 ? watts / c.voltage : 0;   // single-phase, unity power factor
     const rating = c.protection.type === 'None' ? 0 : c.protection.rating;
-    return { items, shared, watts, amps, rating, util: rating > 0 ? amps / rating : null };
+    // Overload checks use one unit. units / totalWatts show how often this circuit is repeated.
+    const used = new Set(items.map(x => x.floor.id));
+    const units = floors().filter(f => used.has(f.id)).reduce((a, f) => a + SHC.floorQty(app.project, f), 0);
+    const totalWatts = items.reduce((a, x) => a + loadOf(x.item) * SHC.floorQty(app.project, x.floor), 0);
+    return { items, shared, watts, amps, rating, util: rating > 0 ? amps / rating : null, units, totalWatts };
   }
 
   // Basic sanity checks only. Not a substitute for a compliance review (AS/NZS 3000).
@@ -656,11 +660,14 @@ function renderInstances(group) {
             h('tbody', {}, loadRows)
           ])])
         : h('p', { class: 'empty', text: 'No loads connected. Assign this circuit to items in the tables above.' }),
-      h('dl', { class: 'totals' }, [
-        h('div', {}, [h('dt', { text: 'Total load' }), h('dd', { text: fmtW(st.watts) })]),
+            h('dl', { class: 'totals' }, [
+        h('div', {}, [h('dt', { text: 'Load (1 unit)' }), h('dd', { text: fmtW(st.watts) })]),
         h('div', {}, [h('dt', { text: 'Current' }), h('dd', { text: st.amps.toFixed(1) + ' A' })]),
-        h('div', {}, [h('dt', { text: 'Protection' }), h('dd', { text: st.rating ? st.rating + ' A' : '—' })])
+        h('div', {}, [h('dt', { text: 'Protection' }), h('dd', { text: st.rating ? st.rating + ' A' : '—' })]),
+        h('div', {}, [h('dt', { text: 'Units using this circuit' }), h('dd', { text: String(st.units) })]),
+        h('div', {}, [h('dt', { text: 'Total load (all units)' }), h('dd', { text: fmtW(st.totalWatts) })])
       ]),
+      h('p', { class: 'hint', text: 'Overload checks use the load of one unit. Total load = load × number of units.' }),
       st.rating
         ? h('div', { class: 'meter' + (util > 1 ? ' is-over' : util > 0.8 ? ' is-warn' : ''), role: 'img', 'aria-label': 'Load ' + Math.round(util * 100) + '% of protection rating' }, [
             h('div', { class: 'meter-bar', style: `width:${Math.min(100, util * 100)}%` })

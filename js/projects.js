@@ -57,41 +57,56 @@
   const itemWatts = (p, it) => (Number.isFinite(it.loadW) ? it.loadW : SHC.getKindConfig(p, it.kind).loadW);
 
   // Works for any project-shaped object, including a package's data.
+  // Counts and loads are multiplied by the number of units that use each floor plan.
   function summarize(p) {
     const s = {
       floors: p.building.floors.length, zones: 0, appliances: 0, devices: 0, watts: 0, noCircuit: 0,
       circuits: p.circuits.length, connections: p.solution.connections.length, automations: p.solution.automations.length, perFloor: []
     };
     p.building.floors.forEach(f => {
-      const row = { name: f.name, zones: f.zones.length, appliances: 0, devices: 0, watts: 0 };
+      const m = SHC.floorQty(p, f);
+      const row = { name: f.name, zones: f.zones.length, appliances: 0, devices: 0, watts: 0, qty: m };
       f.items.forEach(it => {
         const cfg = SHC.getKindConfig(p, it.kind);
         if (groupOf(p, it.kind) === 'appliance') row.appliances++; else row.devices++;
         row.watts += itemWatts(p, it);
-        if (!it.circuit && (cfg.electrical.L || cfg.electrical.N)) s.noCircuit++;
+        if (!it.circuit && (cfg.electrical.L || cfg.electrical.N)) s.noCircuit += m;
       });
-      s.zones += row.zones; s.appliances += row.appliances; s.devices += row.devices; s.watts += row.watts;
+      s.zones += row.zones;
+      s.appliances += row.appliances * m; s.devices += row.devices * m; s.watts += row.watts * m;
       s.perFloor.push(row);
     });
     return s;
   }
 
+  // Overload checks use one unit's load (watts, amps). units and totalWatts show how often the circuit is repeated.
   function circuitRows(p) {
     return p.circuits.map(c => {
-      let watts = 0, count = 0, shared = 0;
-      p.building.floors.forEach(f => f.items.forEach(it => {
-        if (it.circuit === c.name) { count++; watts += itemWatts(p, it); }
-        else if (Array.isArray(it.extraCircuits) && it.extraCircuits.includes(c.name)) shared++;
-      }));
+      let watts = 0, count = 0, shared = 0, units = 0, totalWatts = 0;
+      p.building.floors.forEach(f => {
+        const m = SHC.floorQty(p, f);
+        let used = false;
+        f.items.forEach(it => {
+          if (it.circuit === c.name) { count++; watts += itemWatts(p, it); totalWatts += itemWatts(p, it) * m; used = true; }
+          else if (Array.isArray(it.extraCircuits) && it.extraCircuits.includes(c.name)) shared++;
+        });
+        if (used) units += m;
+      });
       const volt = c.voltage > 0 ? c.voltage : 230, prot = c.protection || {};
       const rating = prot.type && prot.type !== 'None' ? prot.rating : 0;
-      return { name: c.name, count, shared, countText: count + (shared ? ` (+${shared} shared)` : ''), watts, amps: watts / volt, rating };
+      return { name: c.name, count, shared, countText: count + (shared ? ` (+${shared} shared)` : ''), watts, amps: watts / volt, rating, units, totalWatts };
     });
   }
 
-  // Items with a specific product code are supplied by the customer company.
+// Items with a specific product code come from company stock (the provider).
+// Items without a code have to be bought from an outside supplier.
 const PROVIDER = 'Ivory Egg';
+const STOCK_LABEL = 'From company stock (' + PROVIDER + ')';
+const BUY_LABEL = 'To buy externally';
 const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
+
+// Set to false if the CSV is opened in tools other than Excel (Google Sheets shows the "sep=," line as a row).
+const EXCEL_SEP_HINT = true;
 
   /* ---------- BOM (CSV) and printable report (PDF via browser print) ---------- */
   const typeName = (p, kind) => {
@@ -99,18 +114,38 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     return ck ? ck.label : (SHC.catalog[kind] ? SHC.catalog[kind].label : kind);
   };
 
-  // One CSV cell. A leading = + - @ is prefixed with ' so spreadsheets do not run it as a formula.
+  // Quote a value only when needed (comma, quote or line break).
+  const csvQuote = (s) => (/[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
+
+  // Generic cell. Numbers are written as-is (so negative numbers stay numbers).
+  // Text that could run as a formula gets a leading ' (= + @ tab CR, or "-" followed by a letter).
   const csvCell = (v) => {
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
     let s = v == null ? '' : String(v);
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    if (/^([=+@\t\r]|-[^\d.\s])/.test(s)) s = "'" + s;
+    return csvQuote(s);
   };
 
-  // How many times a floor plan is built: the number of units that use it, or 1 if no unit uses it.
-  const floorQty = (p, f) => {
-    const n = p.building.levels.reduce((a, l) => a + l.units.filter(u => u.floorId === f.id).length, 0);
-    return n || 1;
+  // Text that Excel would convert: leading zeros (0012), date-like (1-3, 3/4), 12+ digit numbers, 1E5, TRUE/FALSE.
+  const RISKY_TEXT = /^(0\d+|\d+[-\/.]\d+([-\/.]\d+)?|\d{12,}|[+-]?\d+(\.\d+)?e[+-]?\d+|true|false)$/i;
+
+  // Cell for ID / code / name columns: risky values are written as ="value" so Excel keeps them as text.
+  const csvTextCell = (v) => {
+    const s = v == null ? '' : String(v).trim();
+    if (s && RISKY_TEXT.test(s)) return csvQuote('="' + s.replace(/"/g, '""') + '"');
+    return csvCell(s);
   };
+
+  // Build and download one CSV. textCols = indexes of columns written with csvTextCell.
+  function exportCsv(filename, head, rows, textCols) {
+    const lines = [head.map(csvCell).join(',')].concat(rows.map(r =>
+      r.map((v, i) => (textCols.includes(i) ? csvTextCell(v) : csvCell(v))).join(',')));
+    // UTF-8 BOM so Excel reads Vietnamese text correctly; "sep=," so Excel splits columns in any regional setting.
+    const body = (EXCEL_SEP_HINT ? 'sep=,\r\n' : '') + lines.join('\r\n');
+    downloadBlob(filename, new Blob(['\uFEFF' + body], { type: 'text/csv;charset=utf-8' }));
+  }
+
+  const floorQty = (p, f) => SHC.floorQty(p, f);
 
     // Every place a floor plan is built: one entry per unit that uses it (one empty entry when no unit uses it).
   const placements = (p, f) => {
@@ -140,18 +175,21 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
       r.qty += m;
       r.watts += itemWatts(p, it) * m;
     }));
-    const key = (r) => [r.provider || '~', r.type, r.brand, r.code, r.group, r.category, r.sub].join('|');
+    // Items to buy externally (no provider) come first, then company stock.
+    const key = (r) => [r.provider ? '1' : '0', r.type, r.brand, r.code, r.group, r.category, r.sub].join('|');
     return Array.from(map.values()).sort((a, b) => key(a).localeCompare(key(b), undefined, { numeric: true, sensitivity: 'base' }));
   }
 
+  // Purchase list: one row per type + brand + code. "Source" tells what to buy and what comes from stock.
   function exportBom() {
     const p = app.project, rows = bomRows(p);
     if (!rows.length) return SHC.toast('No items to export');
-    const head = ['Provider', 'Type', 'Brand', 'Code', 'Quantity', 'Group', 'Category', 'Subcategory', 'Total load (W)'];
-    const lines = [head].concat(rows.map(r => [r.provider, r.type, r.brand, r.code, r.qty, r.group, r.category, r.sub, Math.round(r.watts)]))
-      .map(r => r.map(csvCell).join(','));
-    // UTF-8 BOM so Excel reads non-ASCII text correctly
-    downloadBlob(`${safeName(p.name)}.bom.csv`, new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const head = ['No.', 'Source', 'Provider', 'Type', 'Brand', 'Code', 'Quantity', 'Unit', 'Group', 'Category', 'Subcategory', 'Total load (W)'];
+    const data = rows.map((r, i) => [
+      i + 1, r.provider ? STOCK_LABEL : BUY_LABEL, r.provider, r.type, r.brand, r.code,
+      r.qty, 'pcs', r.group, r.category, r.sub, Math.round(r.watts)
+    ]);
+    exportCsv(`${safeName(p.name)}.bom.csv`, head, data, [3, 4, 5]);   // Type, Brand, Code as text
     SHC.toast('BOM exported');
   }
 
@@ -167,8 +205,8 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
     }));
     if (!rows.length) return SHC.toast('No items to export');
     const head = ['ID', 'Label', 'Group', 'Category', 'Subcategory', 'Type', 'Brand', 'Code', 'Provider', 'Level', 'Unit', 'Floor plan', 'Zone', 'Circuit', 'Load (W)'];
-    const lines = [head].concat(rows).map(r => r.map(csvCell).join(','));
-    downloadBlob(`${safeName(p.name)}.items.csv`, new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    // Text columns: ID, Label, Brand, Code, Level, Unit, Floor plan, Zone, Circuit.
+    exportCsv(`${safeName(p.name)}.items.csv`, head, rows, [0, 1, 6, 7, 9, 10, 11, 12, 13]);
     SHC.toast('Items exported');
   }
 
@@ -184,57 +222,63 @@ const providerOf = (cfg) => (cfg.code ? PROVIDER : '');
   }
 
   // Builds a hidden report, opens the print dialog (choose "Save as PDF"), then removes it.
+  // Structure: summary, purchase list (buy first, then company stock), technical appendix.
   function printReport() {
     const p = app.project, st = summarize(p), circuits = circuitRows(p), bom = bomRows(p);
     const stat = (t, v) => h('div', {}, [h('dt', { text: t }), h('dd', { text: String(v) })]);
+
+    // Purchase list: short columns only, with a subtotal and a running number across both groups.
+    const groups = [
+      { title: BUY_LABEL, list: bom.filter(r => !r.provider), hint: 'No product code: order these from an outside supplier.' },
+      { title: STOCK_LABEL, list: bom.filter(r => r.provider), hint: 'Has a product code: take these from company stock.' }
+    ];
+    let no = 0;
+    const purchaseNodes = [];
+    groups.forEach(g => {
+      purchaseNodes.push(h('h3', { text: g.title }), h('p', { class: 'hint', text: g.hint }));
+      if (!g.list.length) { purchaseNodes.push(h('p', { text: 'None.' })); return; }
+      const rows = g.list.map(r => ({ cells: [++no, r.type, r.brand || '—', r.code || '—', r.qty, 'pcs'] }));
+      rows.push({ cls: 'is-total', cells: ['', 'Subtotal', '', '', g.list.reduce((a, r) => a + r.qty, 0), 'pcs'] });
+      purchaseNodes.push(table(['No.', 'Type', 'Brand', 'Code', 'Qty', 'Unit'], rows));
+    });
+
+    // Technical appendix tables.
+    const techRows = bom.map(r => ({ cells: [r.type, r.code || '—', r.qty, r.group, r.category, r.sub, fmtW(r.watts)] }));
     const items = [];
     p.building.floors.forEach(f => f.items.forEach(it => {
       const z = f.zones.find(o => o.id === it.zoneId);
       const cfg = SHC.getItemConfig(p, it);
       placements(p, f).forEach(pl => items.push({ cells: [
         fullId(pl, it.tag) || '—', pl.level || '—', pl.unit || '—', f.name, it.label, typeName(p, it.kind),
-        cfg.code || '—', providerOf(cfg) || '—', z ? z.name : '—', it.circuit || '—', fmtW(itemWatts(p, it))
+        cfg.code || '—', z ? z.name : '—', it.circuit || '—', fmtW(itemWatts(p, it))
       ] }));
     }));
 
     const old = document.getElementById('print-report');
     if (old) old.remove();
 
-    // BoM grouped by provider, commercial columns first, technical columns after.
-    const byProv = new Map();
-    bom.forEach(r => { const k = r.provider || 'Other / not specified'; if (!byProv.has(k)) byProv.set(k, []); byProv.get(k).push(r); });
-    const bomNodes = [];
-    byProv.forEach((list, name) => {
-      const rows = list.map(r => ({ cells: [r.type, r.brand || '—', r.code || '—', r.qty, r.category, r.sub, r.group, fmtW(r.watts)] }));
-      rows.push({ cls: 'is-total', cells: ['Subtotal', '', '', list.reduce((a, r) => a + r.qty, 0), '', '', '', fmtW(list.reduce((a, r) => a + r.watts, 0))] });
-      bomNodes.push(h('h3', { text: name }), table(['Type', 'Brand', 'Code', 'Qty', 'Category', 'Subcategory', 'Group', 'Load'], rows));
-    });
-
     const box = h('div', { id: 'print-report' }, [
       h('h1', { text: p.name }),
       p.description ? h('p', { text: p.description }) : null,
       h('p', { class: 'hint', text: `Building: ${p.building.name} · Generated ${fmtDate(Date.now())}` }),
       h('dl', { class: 'totals' }, [
-        stat('Floors', st.floors), stat('Zones', st.zones), stat('Appliances', st.appliances), stat('Devices', st.devices),
+        stat('Floorplans', st.floors), stat('Zones', st.zones), stat('Appliances', st.appliances), stat('Devices', st.devices),
         stat('Circuits', st.circuits), stat('Connections', st.connections), stat('Automations', st.automations),
         stat('Connected load', fmtW(st.watts))
       ]),
       ...levelNodes(p),
-      h('h2', { text: 'Bill of materials by provider' }),
-      p.building.levels.some(l => l.units.length) ? h('p', { class: 'hint', text: 'Quantities and loads are multiplied by the number of units that use each floor plan.' }) : null,
-      ...(bomNodes.length ? bomNodes : [h('p', { text: 'No items.' })]),
+      h('h2', { text: 'Purchase list' }),
+      p.building.levels.some(l => l.units.length) ? h('p', { class: 'hint', text: 'Quantities are multiplied by the number of units that use each floor plan.' }) : null,
+      ...(bom.length ? purchaseNodes : [h('p', { text: 'No items.' })]),
       h('h2', { class: 'page-break', text: 'Technical appendix' }),
-      h('h3', { text: 'Floors' }),
-      table(['Floor', 'Zones', 'Appliances', 'Devices', 'Load'], st.perFloor.map(r => ({ cells: [r.name, r.zones, r.appliances, r.devices, fmtW(r.watts)] }))),
-      h('h3', { text: 'Circuits' }),
-      circuits.length
-        ? table(['Circuit', 'Items', 'Load', 'Current', 'Protection'], circuits.map(c => ({
-            cls: c.rating && c.amps > c.rating ? 'is-over' : null,
-            cells: [c.name, c.countText, fmtW(c.watts), c.amps.toFixed(1) + ' A', c.rating ? c.rating + ' A' : '—']
-          })))
-        : h('p', { text: 'No circuits defined.' }),
-      h('h3', { text: 'Items' }),
-      items.length ? table(['ID', 'Level', 'Unit', 'Floor plan', 'Label', 'Type', 'Code', 'Provider', 'Zone', 'Circuit', 'Load'], items) : h('p', { text: 'No items.' }),
+      h('h3', { text: 'Bill of materials (technical details)' }),
+      techRows.length ? table(['Type', 'Code', 'Qty', 'Group', 'Category', 'Subcategory', 'Load'], techRows) : h('p', { text: 'No items.' }),
+      h('h3', { text: 'Floorplans' }),
+      floorTable(st),
+      h('h3', { text: 'Circuit schedule' }),
+      circuits.length ? circuitTable(circuits) : h('p', { text: 'No circuits defined.' }),
+      h('h3', { text: 'Item schedule' }),
+      items.length ? table(['ID', 'Level', 'Unit', 'Floor plan', 'Label', 'Type', 'Code', 'Zone', 'Circuit', 'Load'], items) : h('p', { text: 'No items.' }),
       h('p', { class: 'hint', text: 'Indicative only (single-phase, unity power factor). Cable ratings, diversity and compliance with AS/NZS 3000 must be verified by a licensed electrician.' })
     ]);
 
@@ -615,6 +659,114 @@ f.showLabels = f.showLabels !== false;
     SHC.toast('Package exported');
   }
 
+  /* ---------- Add packages to the current project ---------- */
+
+  // Short prefix from a package name, e.g. "1-bedroom apartment" -> "1BA", "2-bedroom" -> "2B", "Studio" -> "STUD".
+  const pkgPrefix = (name) => {
+    const w = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    const s = w.length > 1 ? w.map(x => (/^\d+$/.test(x) ? x : x[0])).join('') : (w[0] || 'PKG').slice(0, 4);
+    return s.toUpperCase();
+  };
+
+  // Merge the floor plans of one package into project p. Levels and units are NOT imported.
+  // Every id is regenerated so the same package (or packages made from the same project) never collide.
+  // Returns { floors, conflicts }.
+  function mergePackage(p, pkg) {
+    const d = clone(pkg.data), pre = pkgPrefix(pkg.name);
+
+    // Custom types: add the ones the project does not have yet.
+    const haveKinds = new Set(p.customKinds.map(k => k.id));
+    d.customKinds.forEach(k => { if (!haveKinds.has(k.id)) { p.customKinds.push(k); haveKinds.add(k.id); } });
+
+    // Type settings: the current project wins. A package setting is only adopted for types not used yet.
+    const used = new Set();
+    p.building.floors.forEach(f => f.items.forEach(it => used.add(it.kind)));
+    let conflicts = 0;
+    Object.keys(d.kindConfig).forEach(k => {
+      const mine = p.kindConfig[k];
+      if (!mine && !used.has(k)) p.kindConfig[k] = d.kindConfig[k];
+      else if (JSON.stringify(mine || {}) !== JSON.stringify(d.kindConfig[k])) conflicts++;
+    });
+    SHC.registerCustomKinds(p);
+
+    // Circuits are linked by name, so give them a package prefix (C1 -> 2B-C1) and keep names unique.
+    const taken = new Set(p.circuits.map(c => c.name.toLowerCase()));
+    const cmap = {};
+    d.circuits.forEach(c => {
+      let name = `${pre}-${c.name}`, n = 2;
+      while (taken.has(name.toLowerCase())) name = `${pre}-${c.name}-${n++}`;
+      taken.add(name.toLowerCase());
+      cmap[c.name] = name;
+      c.name = name;
+      c.id = SHC.uid('cir');
+      p.circuits.push(c);
+    });
+
+    // Floor plans, zones and items with new ids.
+    const imap = {}, floorNames = new Set(p.building.floors.map(f => f.name.toLowerCase()));
+    const single = d.building.floors.length === 1;
+    d.building.floors.forEach(f => {
+      f.id = SHC.uid('flr');
+      let name = single ? pkg.name : `${pkg.name} · ${f.name}`, n = 2;
+      const base = name;
+      while (floorNames.has(name.toLowerCase())) name = `${base} (${n++})`;
+      floorNames.add(name.toLowerCase());
+      f.name = name;
+
+      const zmap = {};
+      f.zones.forEach(z => { const old = z.id; z.id = SHC.uid('zon'); zmap[old] = z.id; });
+      f.items.forEach(it => {
+        const old = it.id;
+        it.id = SHC.uid('itm');
+        imap[old] = it.id;
+        it.tag = '';   // assigned below, once the floor is in the project
+        it.zoneId = it.zoneId ? (zmap[it.zoneId] || null) : null;
+        it.circuit = cmap[it.circuit] || it.circuit;
+        if (Array.isArray(it.extraCircuits)) it.extraCircuits = it.extraCircuits.map(c => cmap[c] || c);
+      });
+    });
+    // Control links need the full id map, so they are remapped after all items are renamed.
+    d.building.floors.forEach(f => f.items.forEach(it => {
+      if (Array.isArray(it.links)) it.links = it.links.map(id => imap[id]).filter(Boolean);
+    }));
+    p.building.floors.push(...d.building.floors);
+    d.building.floors.forEach(f => f.items.forEach(it => { it.tag = SHC.nextTag(p, it.kind); }));
+
+    // Connections and automations between the imported items.
+    d.solution.connections.filter(c => imap[c.from] && imap[c.to]).forEach(c => {
+      p.solution.connections.push(Object.assign({}, c, { id: SHC.uid('con'), from: imap[c.from], to: imap[c.to] }));
+    });
+    d.solution.automations.filter(r => imap[r.sourceId] && imap[r.targetId]).forEach(r => {
+      p.solution.automations.push(Object.assign({}, r, { id: SHC.uid('aut'), sourceId: imap[r.sourceId], targetId: imap[r.targetId] }));
+    });
+
+    return { floors: d.building.floors.length, conflicts };
+  }
+
+  // Dialog: tick one or more packages and add their floor plans to the current project.
+  async function addPackagesToProject(presetId) {
+    if (!ui.packages.length) return SHC.toast('No packages yet');
+    const fields = ui.packages.map(pkg => ({
+      key: pkg.id, type: 'checkbox', value: pkg.id === presetId,
+      label: `${pkg.name} (${plural(summarize(pkg.data).floors, 'floor plan')})`
+    }));
+    const v = await openForm('Add packages to current project', fields, 'Add');
+    if (!v) return;
+    const chosen = ui.packages.filter(pkg => v[pkg.id]);
+    if (!chosen.length) return SHC.toast('No package selected');
+
+    const p = app.project;
+    const dup = chosen.filter(pkg => p.building.floors.some(f => f.name === pkg.name || f.name.startsWith(pkg.name + ' · ')));
+    if (dup.length && !window.confirm(`Already added: ${dup.map(x => x.name).join(', ')}. Add again?`)) return;
+
+    let floors = 0, conflicts = 0;
+    chosen.forEach(pkg => { const r = mergePackage(p, pkg); floors += r.floors; conflicts += r.conflicts; });
+    app.changed();
+    if (!(await app.saveNow())) SHC.toast('Could not save the project');
+    else SHC.toast(`Added ${plural(floors, 'floor plan')}` + (conflicts ? `. ${plural(conflicts, 'type')} kept the current settings.` : ''));
+    await refresh();
+  }
+
   /* ---------- Import ---------- */
   async function importProject(raw) {
     if (!hasBuilding(raw)) return SHC.toast('This file is not a Smart Home Configurator project');
@@ -662,6 +814,18 @@ f.showLabels = f.showLabels !== false;
     h('tbody', {}, rows.map(r => h('tr', { class: r.cls }, r.cells.map(c => h('td', { text: String(c) })))))
   ])]);
 
+    const floorTable = (st) => table(
+    ['Floor plan', 'Units', 'Zones', 'Appliances', 'Devices', 'Load (1 unit)', 'Load (total)'],
+    st.perFloor.map(r => ({ cells: [r.name, r.qty, r.zones, SHC.fmtMul(r.appliances, r.qty), SHC.fmtMul(r.devices, r.qty), fmtW(r.watts), fmtW(r.watts * r.qty)] }))
+  );
+  const circuitTable = (circuits) => table(
+    ['Circuit', 'Items', 'Load (1 unit)', 'Current', 'Protection', 'Units', 'Total load'],
+    circuits.map(c => ({
+      cls: c.rating && c.amps > c.rating ? 'is-over' : null,
+      cells: [c.name, c.countText, fmtW(c.watts), c.amps.toFixed(1) + ' A', c.rating ? c.rating + ' A' : '—', c.units, fmtW(c.totalWatts)]
+    }))
+  );
+
   function renderCurrent() {
     const p = app.project, st = summarize(p), id = p.id;
     const stat = (t, v) => h('div', {}, [h('dt', { text: t }), h('dd', { text: String(v) })]);
@@ -684,12 +848,12 @@ f.showLabels = f.showLabels !== false;
         ])
       ]),
       h('dl', { class: 'totals' }, [
-        stat('Floors', st.floors), stat('Zones', st.zones), stat('Appliances', st.appliances), stat('Devices', st.devices),
+        stat('Floorplans', st.floors), stat('Zones', st.zones), stat('Appliances', st.appliances), stat('Devices', st.devices),
         stat('Circuits', st.circuits), stat('Connections', st.connections), stat('Automations', st.automations),
         stat('Connected load', fmtW(st.watts)), stat('Powered items without circuit', st.noCircuit)
       ]),
-      h('h3', { class: 'subsection-title', text: 'Floors' }),
-      table(['Floor', 'Zones', 'Appliances', 'Devices', 'Load'], st.perFloor.map(r => ({ cells: [r.name, r.zones, r.appliances, r.devices, fmtW(r.watts)] }))),
+      h('h3', { class: 'subsection-title', text: 'Floorplans' }),
+      floorTable(st),
       h('h3', { class: 'subsection-title', text: 'Circuits' }),
       circuits.length
         ? table(['Circuit', 'Items', 'Load', 'Current', 'Protection'], circuits.map(c => ({
@@ -739,6 +903,7 @@ f.showLabels = f.showLabels !== false;
         h('p', { class: 'card-meta', text: `${plural(st.floors, 'floor')} · ${plural(st.zones, 'zone')} · ${plural(st.appliances + st.devices, 'item')} · ${plural(st.circuits, 'circuit')} · Created ${fmtDate(pkg.createdAt)}` }),
         h('div', { class: 'row-actions' }, [
           btn('Use', () => newProject(id), 'btn-primary'),
+          btn('Add to project', () => addPackagesToProject(id)),
           btn('Edit', () => editPackage(id)),
           btn('Export', () => exportPackage(id)),
           btn('Delete', () => deletePackage(id))

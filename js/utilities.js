@@ -552,6 +552,16 @@ SHC.itemNode = (it, selected, x, y, rot, opts) => {
     return out;
   };
 
+  // How many times a floor plan is built: the number of units that use it, or 1 if no unit uses it.
+  SHC.floorQty = (project, floor) => {
+    const levels = (project.building && project.building.levels) || [];
+    const n = levels.reduce((a, l) => a + l.units.filter(u => u.floorId === floor.id).length, 0);
+    return n || 1;
+  };
+  
+  // "5" when qty is 1, otherwise "5 × 5 = 25".
+  SHC.fmtMul = (n, qty) => (qty > 1 ? `${n} × ${qty} = ${n * qty}` : String(n));
+
   /* ---------- Zone helpers ---------- */
   // Zones are polygons: zone.pts = [[x, y], ...].
   SHC.rectPts = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];

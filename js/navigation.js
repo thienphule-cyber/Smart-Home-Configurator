@@ -60,13 +60,16 @@ document.addEventListener('DOMContentLoaded', () => {
   try { st = Object.assign(st, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { /* storage unavailable */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* ignore */ } };
 
-  // Item counts per kind over the whole project, for one group ('appliance' or 'device').
+  // Item counts per kind over the whole project (multiplied by the units of each floor plan), for one group.
   function counts(group) {
     const n = {};
-    app.project.building.floors.forEach(f => f.items.forEach(it => {
-      const meta = SHC.catalog[it.kind];
-      if (meta && meta.group === group) n[it.kind] = (n[it.kind] || 0) + 1;
-    }));
+    app.project.building.floors.forEach(f => {
+      const m = SHC.floorQty(app.project, f);
+      f.items.forEach(it => {
+        const meta = SHC.catalog[it.kind];
+        if (meta && meta.group === group) n[it.kind] = (n[it.kind] || 0) + m;
+      });
+    });
     return n;
   }
 

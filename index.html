@@ -91,19 +91,20 @@
         return Number.isFinite(it.loadW) ? it.loadW : SHC.getKindConfig(p, it.kind).loadW;
       };
 
-      // Totals for the current (normalised) project.
+      // Totals for the current (normalised) project, multiplied by the units that use each floor plan.
       function summarize(p) {
         var s = {
           floors: p.building.floors.length, zones: 0, appliances: 0, devices: 0, watts: 0, noCircuit: 0,
           circuits: p.circuits.length, connections: p.solution.connections.length, automations: p.solution.automations.length
         };
         p.building.floors.forEach(function (f) {
+          var m = SHC.floorQty(p, f);
           s.zones += f.zones.length;
           f.items.forEach(function (it) {
             var cfg = SHC.getKindConfig(p, it.kind), meta = SHC.catalog[it.kind];
-            if (meta && meta.group === 'appliance') s.appliances++; else s.devices++;
-            s.watts += loadOf(p, it);
-            if (!it.circuit && (cfg.electrical.L || cfg.electrical.N)) s.noCircuit++;
+            if (meta && meta.group === 'appliance') s.appliances += m; else s.devices += m;
+            s.watts += loadOf(p, it) * m;
+            if (!it.circuit && (cfg.electrical.L || cfg.electrical.N)) s.noCircuit += m;
           });
         });
         return s;
